@@ -311,6 +311,10 @@ The probe is bounded by `transport.ready_timeout_secs` (environment
 `MCP_READY_TIMEOUT_SECS`, default `5` seconds). The setting applies to the HTTP
 transport only.
 
+`/readyz` performs live Gerrit requests (and bypasses the rate limiter) on
+every call, so keep it reachable only by your orchestration or monitoring
+layer — do not expose it to untrusted networks.
+
 ### Docker health check
 
 ```yaml

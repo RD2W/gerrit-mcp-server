@@ -17,7 +17,8 @@ follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   bounded by the new `transport.ready_timeout_secs`
   (`MCP_READY_TIMEOUT_SECS`, default 5 s, HTTP transport only).
 - **Invalid `MCP_READY_TIMEOUT_SECS`** values now log a warning and keep the
-  default instead of failing config loading; zero is rejected at startup.
+  previously loaded value instead of failing config loading; zero is rejected
+  at startup.
 
 ## [1.5.0] — 2026-11-10
 
