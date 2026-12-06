@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use super::*;
 
@@ -54,6 +55,8 @@ pub struct MockGerritRepository {
     pub last_cherry_pick_payload: Arc<RwLock<Option<CherryPickRequest>>>,
     pub get_related_results: Arc<Mutex<Vec<Result<Vec<RelatedChange>, DomainError>>>>,
     pub submit_change_results: Arc<Mutex<Vec<Result<SubmitResult, DomainError>>>>,
+    pub server_version_results: Arc<Mutex<Vec<Result<String, DomainError>>>>,
+    pub readiness_results: Arc<Mutex<Vec<Readiness>>>,
 }
 
 impl Default for MockGerritRepository {
@@ -93,6 +96,8 @@ impl Default for MockGerritRepository {
             last_cherry_pick_payload: Arc::new(RwLock::new(None)),
             get_related_results: Arc::new(Mutex::new(Vec::new())),
             submit_change_results: Arc::new(Mutex::new(Vec::new())),
+            server_version_results: Arc::new(Mutex::new(Vec::new())),
+            readiness_results: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -121,6 +126,14 @@ impl MockGerritRepository {
 
     pub fn push_query_changes_result(&self, result: Result<Vec<Change>, DomainError>) {
         self.query_changes_results.lock().unwrap().push(result);
+    }
+
+    pub fn push_server_version_result(&self, result: Result<String, DomainError>) {
+        self.server_version_results.lock().unwrap().push(result);
+    }
+
+    pub fn push_readiness_result(&self, readiness: Readiness) {
+        self.readiness_results.lock().unwrap().push(readiness);
     }
 
     pub fn push_get_change_detail_result(&self, result: Result<ChangeDetail, DomainError>) {
@@ -469,6 +482,18 @@ impl GerritRepository for MockGerritRepository {
         _payload: &SubmitRequest,
     ) -> Result<SubmitResult, DomainError> {
         pop_result!(self.submit_change_results)
+    }
+
+    async fn server_version(&self) -> Result<String, DomainError> {
+        pop_result!(self.server_version_results)
+    }
+
+    async fn readiness(&self, _budget: Duration) -> Readiness {
+        self.readiness_results
+            .lock()
+            .unwrap()
+            .pop()
+            .unwrap_or_else(Readiness::unreachable)
     }
 }
 

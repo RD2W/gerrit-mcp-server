@@ -7,7 +7,7 @@
 //! authentication (HTTP Basic, Bearer token, or GitCookies) and TLS settings.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::{Client, RequestBuilder};
 use serde::de::DeserializeOwned;
@@ -622,6 +622,61 @@ impl GerritRepository for GerritClient {
         let cid = Self::percent_encode(change_id);
         let url = self.url(&format!("/changes/{cid}/submit"));
         self.post_json(&url, payload).await
+    }
+
+    async fn server_version(&self) -> Result<String, DomainError> {
+        self.get_json(&self.url("/config/server/version")).await
+    }
+
+    async fn readiness(&self, budget: Duration) -> Readiness {
+        let started = Instant::now();
+
+        let version = match tokio::time::timeout(budget, self.server_version()).await {
+            Ok(Ok(version)) => version,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "readiness: server version probe failed");
+                return Readiness::unreachable();
+            }
+            Err(_) => {
+                tracing::warn!(
+                    timeout_secs = budget.as_secs_f64(),
+                    "readiness: server version probe timed out"
+                );
+                return Readiness::unreachable();
+            }
+        };
+
+        let remaining = budget.saturating_sub(started.elapsed());
+        let query = match tokio::time::timeout(
+            remaining,
+            self.query_changes("status:open", Some(1), &[]),
+        )
+        .await
+        {
+            Ok(Ok(_)) => QueryProbe::Ok,
+            Ok(Err(DomainError::HttpStatus {
+                status: 401 | 403, ..
+            })) => {
+                tracing::warn!(
+                    "readiness: Gerrit change query returned 403 — enable anonymous read or configure credentials"
+                );
+                QueryProbe::Forbidden
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "readiness: change query probe failed");
+                QueryProbe::Failed
+            }
+            Err(_) => {
+                tracing::warn!("readiness: change query probe timed out");
+                QueryProbe::Failed
+            }
+        };
+
+        Readiness {
+            reachable: true,
+            version: Some(version),
+            query,
+        }
     }
 }
 
@@ -1511,3 +1566,6 @@ mod tests {
         assert_eq!(result.parents[0].commit, "11112222");
     }
 }
+
+#[cfg(test)]
+mod readiness_tests;

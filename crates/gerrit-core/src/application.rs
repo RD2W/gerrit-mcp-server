@@ -296,6 +296,14 @@ impl<R: GerritRepository> GerritRepository for GerritService<R> {
         self.acquire_rate_limit().await?;
         self.repo.submit_change(change_id, payload).await
     }
+
+    async fn server_version(&self) -> Result<String, DomainError> {
+        self.repo.server_version().await
+    }
+
+    async fn readiness(&self, budget: Duration) -> Readiness {
+        self.repo.readiness(budget).await
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -500,3 +508,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod readiness_tests;

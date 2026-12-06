@@ -4,6 +4,7 @@
 //! Domain models, errors, and traits for Gerrit code review.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -620,6 +621,46 @@ pub struct CommentInput {
 }
 
 // ---------------------------------------------------------------------------
+// Readiness
+// ---------------------------------------------------------------------------
+
+/// Outcome of the change-query readiness probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryProbe {
+    /// The query ran and returned a result (possibly an empty list).
+    Ok,
+    /// The backend denied the query with HTTP 401/403.
+    Forbidden,
+    /// The query failed on the backend (5xx, network error or timeout).
+    Failed,
+    /// The probe was not attempted because the version probe already failed.
+    Skipped,
+}
+
+/// Structured readiness snapshot for the Gerrit backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Readiness {
+    /// Whether the Gerrit server answered the version endpoint.
+    pub reachable: bool,
+    /// Gerrit server version, when the version probe succeeded.
+    pub version: Option<String>,
+    /// Outcome of the change-query probe.
+    pub query: QueryProbe,
+}
+
+impl Readiness {
+    /// Creates a snapshot for an unreachable backend.
+    #[must_use]
+    pub fn unreachable() -> Self {
+        Self {
+            reachable: false,
+            version: None,
+            query: QueryProbe::Skipped,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // GerritRepository trait
 // ---------------------------------------------------------------------------
 
@@ -754,6 +795,12 @@ pub trait GerritRepository: Send + Sync {
         change_id: &str,
         payload: &SubmitRequest,
     ) -> Result<SubmitResult, DomainError>;
+
+    /// Returns the Gerrit server version from `GET /config/server/version`.
+    async fn server_version(&self) -> Result<String, DomainError>;
+
+    /// Runs a budget-bounded readiness probe against the backend.
+    async fn readiness(&self, budget: Duration) -> Readiness;
 }
 
 // ---------------------------------------------------------------------------
