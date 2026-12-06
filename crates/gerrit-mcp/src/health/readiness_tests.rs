@@ -78,3 +78,33 @@ async fn forbidden_query_maps_to_200_degraded() {
     assert_eq!(body.0["status"], "degraded");
     assert_eq!(body.0["gerrit"]["query"], "forbidden");
 }
+
+#[tokio::test]
+async fn skipped_query_while_reachable_maps_to_503() {
+    let readiness = Readiness {
+        reachable: true,
+        version: Some("3.9.6".to_string()),
+        query: QueryProbe::Skipped,
+    };
+    let (status, body) = ready_handler(State(state_with(readiness))).await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body.0["status"], "not_ready");
+    assert_eq!(body.0["gerrit"]["query"], "skipped");
+}
+
+#[tokio::test]
+async fn hung_probe_is_bounded_by_handler_timeout() {
+    let mock = MockGerritRepository::default();
+    mock.push_readiness_result(healthy());
+    mock.set_readiness_delay(Some(Duration::from_millis(300)));
+    let state = ReadyState {
+        repo: Arc::new(mock),
+        timeout: Duration::from_millis(50),
+    };
+
+    let (status, body) = ready_handler(State(state)).await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body.0["status"], "not_ready");
+}

@@ -4,7 +4,8 @@
 //! Health check, readiness probe, and Prometheus metrics endpoints.
 //!
 //! - `/healthz` — liveness: always returns 200 if the process is alive.
-//! - `/readyz`  — readiness: returns 200 if ready to serve.
+//! - `/readyz`  — readiness: 200 `ready`/`degraded`, 503 `not_ready` — a
+//!   budget-bounded live probe of the Gerrit backend.
 //! - `/metrics` — Prometheus exposition format.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,7 +15,7 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use gerrit_core::domain::{GerritRepository, QueryProbe};
+use gerrit_core::domain::{GerritRepository, QueryProbe, Readiness};
 use serde_json::json;
 
 // ---------------------------------------------------------------------------
@@ -98,7 +99,25 @@ pub async fn ready_handler<R>(
 where
     R: GerritRepository + Send + Sync + 'static,
 {
-    let readiness = state.repo.readiness(state.timeout).await;
+    // Defense in depth: the trait contract says implementations are
+    // budget-bounded, but an implementation that ignores the budget must not
+    // hang the handler. Give the probe up to twice its budget, then report
+    // not_ready.
+    let readiness = match tokio::time::timeout(
+        state.timeout.saturating_mul(2),
+        state.repo.readiness(state.timeout),
+    )
+    .await
+    {
+        Ok(readiness) => readiness,
+        Err(_) => {
+            tracing::warn!(
+                timeout_secs = state.timeout.as_secs_f64(),
+                "readiness: probe exceeded its budget"
+            );
+            Readiness::unreachable()
+        }
+    };
 
     let (status, status_str) = if !readiness.reachable {
         (StatusCode::SERVICE_UNAVAILABLE, "not_ready")

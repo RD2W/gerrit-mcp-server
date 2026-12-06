@@ -57,6 +57,7 @@ pub struct MockGerritRepository {
     pub submit_change_results: Arc<Mutex<Vec<Result<SubmitResult, DomainError>>>>,
     pub server_version_results: Arc<Mutex<Vec<Result<String, DomainError>>>>,
     pub readiness_results: Arc<Mutex<Vec<Readiness>>>,
+    pub readiness_delay: Arc<Mutex<Option<Duration>>>,
 }
 
 impl Default for MockGerritRepository {
@@ -98,6 +99,7 @@ impl Default for MockGerritRepository {
             submit_change_results: Arc::new(Mutex::new(Vec::new())),
             server_version_results: Arc::new(Mutex::new(Vec::new())),
             readiness_results: Arc::new(Mutex::new(Vec::new())),
+            readiness_delay: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -134,6 +136,11 @@ impl MockGerritRepository {
 
     pub fn push_readiness_result(&self, readiness: Readiness) {
         self.readiness_results.lock().unwrap().push(readiness);
+    }
+
+    /// Makes `readiness()` sleep before returning, to exercise probe timeouts.
+    pub fn set_readiness_delay(&self, delay: Option<Duration>) {
+        *self.readiness_delay.lock().unwrap() = delay;
     }
 
     pub fn push_get_change_detail_result(&self, result: Result<ChangeDetail, DomainError>) {
@@ -489,6 +496,10 @@ impl GerritRepository for MockGerritRepository {
     }
 
     async fn readiness(&self, _budget: Duration) -> Readiness {
+        let delay = *self.readiness_delay.lock().unwrap();
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
+        }
         self.readiness_results
             .lock()
             .unwrap()
