@@ -83,11 +83,45 @@ async fn healthy_backend_reports_version_and_ok_query() {
 async fn version_failure_marks_backend_unreachable() {
     let server = MockServer::start().await;
     mount_version(&server, 500).await;
+    // The query probe must not run once the version probe has failed.
+    Mock::given(method("GET"))
+        .and(path("/a/changes/"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
 
     let client = test_client(&format!("{}/a", server.uri()));
     let readiness = client.readiness(Duration::from_secs(5)).await;
 
     assert_eq!(readiness, Readiness::unreachable());
+    server.verify().await;
+}
+
+#[tokio::test]
+async fn version_timeout_marks_backend_unreachable() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/a/config/server/version"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(300))
+                .set_body_string(format!("{XSSI_JSON}\"3.9.6\"")),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/a/changes/"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let client = test_client(&format!("{}/a", server.uri()));
+    let readiness = client.readiness(Duration::from_millis(80)).await;
+
+    assert_eq!(readiness, Readiness::unreachable());
+    server.verify().await;
 }
 
 #[tokio::test]
@@ -102,6 +136,19 @@ async fn query_server_error_is_a_failed_probe() {
     assert!(readiness.reachable);
     assert_eq!(readiness.version.as_deref(), Some("3.9.6"));
     assert_eq!(readiness.query, QueryProbe::Failed);
+}
+
+#[tokio::test]
+async fn query_unauthorized_is_reported_as_forbidden() {
+    let server = MockServer::start().await;
+    mount_version(&server, 200).await;
+    mount_changes(&server, ResponseTemplate::new(401)).await;
+
+    let client = test_client(&format!("{}/a", server.uri()));
+    let readiness = client.readiness(Duration::from_secs(5)).await;
+
+    assert!(readiness.reachable);
+    assert_eq!(readiness.query, QueryProbe::Forbidden);
 }
 
 #[tokio::test]
