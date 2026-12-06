@@ -211,10 +211,16 @@ http_path = "/mcp"
 # Environment: MCP_HEALTH_PATH
 health_path = "/healthz"
 
-# Readiness check endpoint — returns 200 OK when the config is loaded.
-# A simple process-ready signal; does not probe Gerrit.
+# Readiness check endpoint — probes Gerrit (version + open-changes query).
+# Returns 200 when ready (or degraded if the change query is forbidden),
+# 503 when Gerrit is unreachable or the query fails.
 # Environment: MCP_READY_PATH
 ready_path = "/readyz"
+
+# Budget for one readiness probe, in seconds (HTTP transport only).
+# Increase on slow or large Gerrit instances.
+# Environment: MCP_READY_TIMEOUT_SECS
+ready_timeout_secs = 5
 
 # Prometheus-compatible metrics endpoint — exposes request counters,
 # tool call stats, and uptime.

@@ -190,6 +190,15 @@ impl Config {
         if let Ok(val) = std::env::var("MCP_READY_PATH") {
             self.transport.ready_path = val;
         }
+        if let Ok(val) = std::env::var("MCP_READY_TIMEOUT_SECS") {
+            match val.parse::<u64>() {
+                Ok(v) => self.transport.ready_timeout_secs = v,
+                Err(_) => tracing::warn!(
+                    value = %val,
+                    "invalid MCP_READY_TIMEOUT_SECS; expected an integer number of seconds"
+                ),
+            }
+        }
         if let Ok(val) = std::env::var("MCP_METRICS_PATH") {
             self.transport.metrics_path = val;
         }
@@ -217,6 +226,11 @@ impl Config {
         if self.gerrit.base_url.is_empty() {
             return Err(ConfigError::Validation(
                 "gerrit.base_url must not be empty".into(),
+            ));
+        }
+        if self.transport.ready_timeout_secs == 0 {
+            return Err(ConfigError::Validation(
+                "transport.ready_timeout_secs must be greater than 0".into(),
             ));
         }
         // Fail fast on unusable tracker patterns instead of silently
@@ -455,6 +469,8 @@ pub struct TransportConfig {
     pub health_path: String,
     /// Readiness check endpoint path.
     pub ready_path: String,
+    /// Budget for one `/readyz` probe, in seconds (HTTP transport only).
+    pub ready_timeout_secs: u64,
     /// Prometheus metrics endpoint path.
     pub metrics_path: String,
     /// Allowed hostnames for Streamable HTTP Host header validation.
@@ -475,6 +491,7 @@ impl Default for TransportConfig {
             http_path: "/mcp".into(),
             health_path: "/healthz".into(),
             ready_path: "/readyz".into(),
+            ready_timeout_secs: 5,
             metrics_path: "/metrics".into(),
             allowed_hosts: vec![],
             mcp_auth_token: String::new(),
@@ -1139,3 +1156,6 @@ unknown_field = 1
         assert!(config.validate().is_err());
     }
 }
+
+#[cfg(test)]
+mod readiness_tests;
