@@ -654,11 +654,10 @@ impl GerritRepository for GerritClient {
         .await
         {
             Ok(Ok(_)) => QueryProbe::Ok,
-            Ok(Err(DomainError::HttpStatus {
-                status: 401 | 403, ..
-            })) => {
+            Ok(Err(DomainError::HttpStatus { status, .. })) if status == 401 || status == 403 => {
                 tracing::warn!(
-                    "readiness: Gerrit change query returned 403 — enable anonymous read or configure credentials"
+                    status,
+                    "readiness: Gerrit change query was denied — configure credentials or enable anonymous read"
                 );
                 QueryProbe::Forbidden
             }
