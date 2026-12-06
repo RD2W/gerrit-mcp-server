@@ -21,8 +21,8 @@ RUN mkdir -p crates/gerrit-core/src crates/gerrit-mcp/src && \
     echo 'fn main() {}' > crates/gerrit-mcp/src/main.rs && \
     echo '' > crates/gerrit-mcp/src/lib.rs && \
     echo '' > crates/gerrit-core/src/lib.rs && \
-    cargo build --release && \
-    rm -rf target/release/.fingerprint/gerrit-*
+    cargo build --release --locked && \
+    cargo clean --release -p gerrit-core -p gerrit-mcp
 COPY crates/gerrit-core/src crates/gerrit-core/src
 COPY crates/gerrit-mcp/src crates/gerrit-mcp/src
 RUN cargo build --release && \
