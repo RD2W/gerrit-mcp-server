@@ -7,11 +7,14 @@
 //! - `/readyz`  — readiness: returns 200 if ready to serve.
 //! - `/metrics` — Prometheus exposition format.
 
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use gerrit_core::domain::{GerritRepository, QueryProbe};
 use serde_json::json;
 
 // ---------------------------------------------------------------------------
@@ -65,14 +68,68 @@ impl Metrics {
 // Axum handlers
 // ---------------------------------------------------------------------------
 
+/// State shared by the readiness handler.
+pub struct ReadyState<R: GerritRepository> {
+    /// Repository used for the probe.
+    pub repo: Arc<R>,
+    /// Upper bound for one readiness probe.
+    pub timeout: Duration,
+}
+
+impl<R: GerritRepository> Clone for ReadyState<R> {
+    fn clone(&self) -> Self {
+        Self {
+            repo: Arc::clone(&self.repo),
+            timeout: self.timeout,
+        }
+    }
+}
+
 /// Liveness handler — always 200 if the process is running.
 pub async fn health_handler() -> Json<serde_json::Value> {
     Json(json!({"status": "ok"}))
 }
 
-/// Readiness handler — returns 200 indicating readiness.
-pub async fn ready_handler() -> Json<serde_json::Value> {
-    Json(json!({"status": "ready", "gerrit": "unknown"}))
+/// Readiness handler — probes Gerrit and reports `ready`, `degraded` or
+/// `not_ready`.
+pub async fn ready_handler<R>(
+    State(state): State<ReadyState<R>>,
+) -> (StatusCode, Json<serde_json::Value>)
+where
+    R: GerritRepository + Send + Sync + 'static,
+{
+    let readiness = state.repo.readiness(state.timeout).await;
+
+    let (status, status_str) = if !readiness.reachable {
+        (StatusCode::SERVICE_UNAVAILABLE, "not_ready")
+    } else {
+        match readiness.query {
+            QueryProbe::Ok => (StatusCode::OK, "ready"),
+            QueryProbe::Forbidden => (StatusCode::OK, "degraded"),
+            QueryProbe::Failed | QueryProbe::Skipped => {
+                (StatusCode::SERVICE_UNAVAILABLE, "not_ready")
+            }
+        }
+    };
+
+    let query_str = match readiness.query {
+        QueryProbe::Ok => "ok",
+        QueryProbe::Forbidden => "forbidden",
+        QueryProbe::Failed => "failed",
+        QueryProbe::Skipped => "skipped",
+    };
+
+    (
+        status,
+        Json(json!({
+            "status": status_str,
+            "gerrit": {
+                "reachable": readiness.reachable,
+                "version": readiness.version,
+                "query": query_str,
+            }
+        })),
+    )
 }
 
 /// Prometheus metrics exposition handler.
@@ -117,13 +174,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ready_returns_json() {
-        let resp = ready_handler().await;
-        assert_eq!(resp["status"], "ready");
-        assert!(resp["gerrit"].is_string());
-    }
-
-    #[tokio::test]
     async fn metrics_includes_counters() {
         metrics().record_tool_call();
         metrics().record_query();
@@ -144,3 +194,6 @@ mod tests {
         assert!(std::ptr::eq(m1, m2));
     }
 }
+
+#[cfg(test)]
+mod readiness_tests;

@@ -4,6 +4,7 @@
 //! Streamable HTTP transport via axum + rmcp StreamableHttpService.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::{
     Router,
@@ -20,7 +21,7 @@ use rmcp::transport::streamable_http_server::{
 use subtle::ConstantTimeEq;
 
 use crate::config::Config;
-use crate::health::{health_handler, metrics_handler, ready_handler};
+use crate::health::{ReadyState, health_handler, metrics_handler, ready_handler};
 use crate::mcp::GerritServer;
 
 /// Runs the MCP server over Streamable HTTP with health/metrics endpoints.
@@ -51,12 +52,18 @@ pub async fn run_http<R: GerritRepository + Send + Sync + 'static>(
     let bind_addr = config.transport.bind_addr.clone();
     let mcp_auth_token = config.transport.mcp_auth_token.clone();
 
+    let ready_state = ReadyState {
+        repo: server.repo.clone(),
+        timeout: Duration::from_secs(config.transport.ready_timeout_secs),
+    };
+
     let app = build_app(
         Router::new().nest_service(&http_path, mcp_service),
         &health_path,
         &ready_path,
         &metrics_path,
         &mcp_auth_token,
+        ready_state,
     );
 
     tracing::info!(%bind_addr, %http_path, "starting Streamable HTTP transport");
@@ -73,13 +80,17 @@ pub async fn run_http<R: GerritRepository + Send + Sync + 'static>(
 
 /// Builds the axum app: MCP routes (optionally token-protected) plus public
 /// health/ready/metrics endpoints.
-fn build_app(
+fn build_app<R>(
     mcp_routes: Router,
     health_path: &str,
     ready_path: &str,
     metrics_path: &str,
     mcp_auth_token: &str,
-) -> Router {
+    ready_state: ReadyState<R>,
+) -> Router
+where
+    R: GerritRepository + Send + Sync + 'static,
+{
     let mut mcp_routes = mcp_routes;
     if !mcp_auth_token.is_empty() {
         let token: Arc<str> = mcp_auth_token.into();
@@ -91,11 +102,15 @@ fn build_app(
         tracing::info!("MCP token auth enabled");
     }
 
+    let ready_route = Router::new()
+        .route(ready_path, get(ready_handler::<R>))
+        .with_state(ready_state);
+
     Router::new()
         .merge(mcp_routes)
         .route(health_path, get(health_handler))
-        .route(ready_path, get(ready_handler))
         .route(metrics_path, get(metrics_handler))
+        .merge(ready_route)
 }
 
 async fn mcp_token_auth(
@@ -134,6 +149,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use axum::middleware;
     use axum::routing::get;
+    use gerrit_core::domain::MockGerritRepository;
     use tower::ServiceExt;
 
     async fn ok_handler() -> &'static str {
@@ -195,12 +211,17 @@ mod tests {
 
     #[tokio::test]
     async fn token_auth_protects_mcp_but_keeps_health_public() {
+        let ready_state = ReadyState {
+            repo: Arc::new(MockGerritRepository::default()),
+            timeout: Duration::from_secs(1),
+        };
         let app = build_app(
             Router::new().route("/mcp", get(ok_handler)),
             "/healthz",
             "/readyz",
             "/metrics",
             "secret-token",
+            ready_state,
         );
 
         let health_no_token = app
@@ -236,3 +257,6 @@ mod tests {
         assert_eq!(mcp_with_token.status(), StatusCode::OK);
     }
 }
+
+#[cfg(test)]
+mod readiness_tests;
