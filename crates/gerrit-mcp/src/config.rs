@@ -557,44 +557,10 @@ pub enum ConfigError {
 mod tests {
     use super::*;
     use std::cell::Cell;
-    use std::sync::Mutex;
+
+    use super::test_support::{ENV_LOCK, ENV_LOCK_HELD, with_env};
 
     // --- helpers ---
-
-    /// Serializes access to process environment variables between tests.
-    /// Tests run on parallel threads, and env-based tests must not observe
-    /// each other's temporary values.
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-    thread_local! {
-        /// True while this thread holds `ENV_LOCK` — makes nested `with_env`
-        /// calls (e.g. `mcp_log_level_wins_over_rust_log`) re-entrant instead
-        /// of deadlocking on the non-reentrant mutex.
-        static ENV_LOCK_HELD: Cell<bool> = const { Cell::new(false) };
-    }
-
-    /// Helper that sets an env var for the duration of the closure.
-    fn with_env<R>(k: &str, v: &str, f: impl FnOnce() -> R) -> R {
-        let nested = ENV_LOCK_HELD.with(Cell::get);
-        // The guard must outlive the closure — declaring it inside the `if`
-        // would drop the lock immediately and un-serialize this section.
-        let _guard = if nested {
-            None
-        } else {
-            let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            ENV_LOCK_HELD.set(true);
-            Some(guard)
-        };
-        // SAFETY: serialized by ENV_LOCK (or already held by this thread)
-        unsafe { std::env::set_var(k, v) };
-        let result = f();
-        // SAFETY: cleanup, serialized by ENV_LOCK
-        unsafe { std::env::remove_var(k) };
-        if !nested {
-            ENV_LOCK_HELD.set(false);
-        }
-        result
-    }
 
     /// Like `with_env` but also temporarily clears `SSL_CERT_FILE` and
     /// `SSL_CERT_DIR` to avoid interference from system environment.
@@ -1159,3 +1125,6 @@ unknown_field = 1
 
 #[cfg(test)]
 mod readiness_tests;
+
+#[cfg(test)]
+mod test_support;
