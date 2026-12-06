@@ -95,7 +95,7 @@ constant-time equality to prevent timing attacks.
 | Endpoint   | Purpose                                                        |
 |------------|----------------------------------------------------------------|
 | `/healthz` | Liveness — always returns 200 if the server is running         |
-| `/readyz`  | Readiness — 200 when config is loaded and process is ready     |
+| `/readyz`  | Readiness — `200 ready`, `200 degraded` (change query forbidden), `503 not_ready` (Gerrit unreachable or query failed) |
 | `/metrics` | Prometheus-format metrics (tool call counters, errors, uptime) |
 
 ### Docker

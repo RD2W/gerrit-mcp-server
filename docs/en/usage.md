@@ -149,6 +149,7 @@ instance that uses Jira needs its own `[[bugs.trackers]]` entry (see
 | `http_path`      | `"/mcp"`           | MCP Streamable HTTP endpoint path                              |
 | `health_path`    | `"/healthz"`       | Liveness endpoint                                              |
 | `ready_path`     | `"/readyz"`        | Readiness endpoint                                             |
+| `ready_timeout_secs` | `5`            | Readiness probe budget in seconds (HTTP transport only)        |
 | `metrics_path`   | `"/metrics"`       | Prometheus metrics endpoint                                    |
 | `allowed_hosts`  | —                  | Allowed Host header values (DNS rebinding protection)          |
 | `mcp_auth_token` | `""`               | Optional Bearer token for MCP endpoint auth (empty = disabled) |
@@ -270,11 +271,45 @@ should only be permitted to read Gerrit data.
 
 ## Health endpoints
 
-| Endpoint       | Behaviour                                                                            |
-|----------------|--------------------------------------------------------------------------------------|
-| `GET /healthz` | Always `200 OK` if the process is alive                                              |
-| `GET /readyz`  | `200` when config is loaded and process is ready; serves as a basic readiness signal |
-| `GET /metrics` | Prometheus text format — tool call counters, errors, queries, uptime                 |
+| Endpoint       | Behaviour                                                                                        |
+|----------------|--------------------------------------------------------------------------------------------------|
+| `GET /healthz` | Always `200 OK` if the process is alive                                                          |
+| `GET /readyz`  | `200 ready` — Gerrit reachable and change query works; `200 degraded` — change query forbidden; `503 not_ready` — unreachable or query failed |
+| `GET /metrics` | Prometheus text format — tool call counters, errors, queries, uptime                             |
+
+`/readyz` probes the Gerrit backend: it requests `GET /config/server/version`
+first, then runs a change query (`status:open`, limit 1) within the remaining
+budget. The probe bypasses the result cache and the outbound rate limiter.
+
+```json
+{
+  "status": "ready",
+  "gerrit": {
+    "reachable": true,
+    "version": "3.9.6",
+    "query": "ok"
+  }
+}
+```
+
+Three states:
+
+| State       | HTTP | When                                                                  |
+|-------------|------|-----------------------------------------------------------------------|
+| `ready`     | 200  | Version probe succeeded and the change query returned (even an empty list) |
+| `degraded`  | 200  | Gerrit answers, but denies the change query with `401`/`403`          |
+| `not_ready` | 503  | Gerrit unreachable, or the query failed (5xx, network error, timeout) |
+
+**Operator contract:** readiness requires the MCP to be able to query changes —
+either anonymous read is enabled on Gerrit, or credentials are configured.
+`degraded` means the MCP lacks change visibility; this is a configuration
+issue, not a Gerrit outage — the pod stays routable and a warning is logged.
+The `query` field is `ok`, `forbidden`, `failed`, or `skipped` (the latter only
+when the version probe already failed).
+
+The probe is bounded by `transport.ready_timeout_secs` (environment
+`MCP_READY_TIMEOUT_SECS`, default `5` seconds). The setting applies to the HTTP
+transport only.
 
 ### Docker health check
 

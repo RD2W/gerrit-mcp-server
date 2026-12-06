@@ -25,7 +25,7 @@ git checkout -b feat/my-feature
 ## Running tests
 
 ```bash
-# All tests (420). Use --test-threads=1 to avoid env var race conditions
+# All tests (508). Use --test-threads=1 to avoid env var race conditions
 cargo test --workspace -- --test-threads=1
 
 # Specific crate

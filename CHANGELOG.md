@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims to
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Live `/readyz` readiness probe** — the endpoint now probes Gerrit
+  (`GET /config/server/version`, then an open-changes query) instead of
+  reporting a hardcoded status. It answers `200 ready`, `200 degraded`
+  (Gerrit answers but denies the change query — a visibility/credentials
+  issue, not an outage) or `503 not_ready` (unreachable, or the query failed),
+  bypassing the result cache and the outbound rate limiter. The probe is
+  bounded by the new `transport.ready_timeout_secs`
+  (`MCP_READY_TIMEOUT_SECS`, default 5 s, HTTP transport only).
+- **Invalid `MCP_READY_TIMEOUT_SECS`** values now log a warning and keep the
+  default instead of failing config loading; zero is rejected at startup.
+
 ## [1.5.0] — 2026-11-10
 
 ### Added
