@@ -3,7 +3,7 @@
 
 //! TLS configuration.
 //!
-//! Builds a [`rustls::ClientConfig`] for `reqwest` that loads the system
+//! Builds a [`ClientConfig`] for `reqwest` that loads the system
 //! trust store, optional custom CA certificates from PEM files or directories,
 //! and supports a "skip verify" mode for trusted internal networks.
 //!
@@ -17,9 +17,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use rustls::ClientConfig;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
+use rustls::{ClientConfig, ConfigBuilder, WantsVerifier};
 
 use crate::domain::DomainError;
 
@@ -52,7 +52,7 @@ impl Default for TlsConfig {
 // TLS connector builder
 // ---------------------------------------------------------------------------
 
-/// Builds a [`rustls::ClientConfig`] suitable for passing to
+/// Builds a [`ClientConfig`] suitable for passing to
 /// [`reqwest::ClientBuilder::use_preconfigured_tls`].
 ///
 /// # Errors
@@ -81,9 +81,24 @@ pub fn build_tls_connector(config: &TlsConfig) -> Result<ClientConfig, DomainErr
         load_cert_dir(&mut roots, Path::new(dir))?;
     }
 
-    Ok(ClientConfig::builder()
+    Ok(client_config_builder()?
         .with_root_certificates(roots)
         .with_no_client_auth())
+}
+
+/// Build a [`ClientConfig`] builder with the active crypto provider.
+///
+/// `ClientConfig::builder()` is deprecated since rustls 0.23.49; the explicit
+/// provider API preserves the process-default provider when installed and
+/// otherwise falls back to the `aws-lc-rs` provider enabled by `reqwest`.
+fn client_config_builder() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, DomainError> {
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+
+    ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| DomainError::Tls(format!("failed to configure TLS protocol versions: {e}")))
 }
 
 // ---------------------------------------------------------------------------
@@ -210,7 +225,7 @@ fn load_cert_dir(roots: &mut rustls::RootCertStore, dir: &Path) -> Result<(), Do
 fn build_no_verify_connector() -> Result<ClientConfig, DomainError> {
     tracing::warn!("TLS certificate verification is DISABLED — insecure!");
 
-    Ok(ClientConfig::builder()
+    Ok(client_config_builder()?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoVerifier))
         .with_no_client_auth())
